@@ -12,6 +12,7 @@ import { publicPlatformScript } from "./server/_core/publicConfig";
 // =============================================================================
 
 const PROJECT_ROOT = import.meta.dirname;
+const DEPLOY_BASE = process.env.GITHUB_PAGES === "true" ? "/Bank-Accounts/" : "/";
 const LOG_DIR = path.join(PROJECT_ROOT, ".manus-logs");
 const MAX_LOG_SIZE_BYTES = 1 * 1024 * 1024; // 1MB per log file
 const TRIM_TARGET_BYTES = Math.floor(MAX_LOG_SIZE_BYTES * 0.6); // Trim to 60% to avoid constant re-trimming
@@ -170,11 +171,13 @@ function vitePluginPublicPlatformConfig(): Plugin {
 
 function vitePluginOfflinePrecache(): Plugin {
   let outputDirectory = "";
+  let publicBase = "/";
   return {
     name: "ledgerly-offline-precache",
     apply: "build",
     configResolved(config) {
       outputDirectory = path.resolve(config.root, config.build.outDir);
+      publicBase = config.base;
     },
     closeBundle() {
       const workerPath = path.join(outputDirectory, "sw.js");
@@ -192,14 +195,14 @@ function vitePluginOfflinePrecache(): Plugin {
           }
           const relativePath = path.relative(outputDirectory, absolutePath).split(path.sep).join("/");
           if (relativePath === "sw.js" || relativePath.startsWith("api/") || relativePath.startsWith("__manus/")) continue;
-          if (eligibleExtensions.has(path.extname(relativePath).toLowerCase())) localAssets.push(`/${relativePath}`);
+          if (eligibleExtensions.has(path.extname(relativePath).toLowerCase())) localAssets.push(`${publicBase}${relativePath}`);
         }
       };
       visit(outputDirectory);
 
       const worker = fs.readFileSync(workerPath, "utf8");
       if (!worker.includes(marker)) throw new Error("Ledgerly offline worker precache marker is missing.");
-      const assets = ["/", ...new Set(localAssets)].sort((a, b) => a.localeCompare(b));
+      const assets = [publicBase, ...new Set(localAssets)].sort((a, b) => a.localeCompare(b));
       fs.writeFileSync(workerPath, worker.replace(marker, assets.map(asset => JSON.stringify(asset)).join(", ")));
     },
   };
@@ -208,6 +211,7 @@ function vitePluginOfflinePrecache(): Plugin {
 const plugins = [vitePluginPublicPlatformConfig(), vitePluginOfflinePrecache(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
 
 export default defineConfig({
+  base: DEPLOY_BASE,
   plugins,
   resolve: {
     alias: {
