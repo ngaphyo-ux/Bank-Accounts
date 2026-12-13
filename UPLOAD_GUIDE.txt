@@ -1,0 +1,18 @@
+BANK ACCOUNTS — COMPLETE GITHUB PAGES PROJECT
+
+This ZIP is based on the complete original Bank_Accounts_Premium_Update project.
+It retains the original client/src folders and files (App.tsx, components, contexts,
+lib, pages, hooks, styles, etc.) and overlays the GitHub Pages deployment setup.
+
+IMPORTANT:
+1. Extract this ZIP on your Mac.
+2. Open the extracted Bank_Accounts_Complete_GitHub_Pages folder.
+3. In GitHub, open the Bank-Accounts repository root (not client/ and not src/).
+4. Choose Add file > Upload files.
+5. Drag the CONTENTS of the extracted folder into the upload area, including hidden
+   .github folder if Finder shows it. Keep all folder paths intact.
+6. Commit the changes to main.
+7. Check Actions. The deployment workflow is .github/workflows/deploy.yml.
+
+Uploading files with matching paths updates those files; the full project also restores
+source files that were missing from the earlier partial patch. Do not upload the ZIP itself.
