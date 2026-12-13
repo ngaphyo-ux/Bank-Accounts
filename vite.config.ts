@@ -181,8 +181,18 @@ function vitePluginOfflinePrecache(): Plugin {
     },
     closeBundle() {
       const workerPath = path.join(outputDirectory, "sw.js");
+      const sourceWorkerPath = path.resolve(PROJECT_ROOT, "client", "public", "sw.js");
       const marker = "/*__LEDGERLY_PRECACHE_ASSETS__*/";
-      if (!fs.existsSync(workerPath)) throw new Error("Ledgerly offline worker was not copied into the static build.");
+
+      // Vite normally copies publicDir assets, but ensure the service worker is
+      // present before injecting the precache list (including in CI builds).
+      if (!fs.existsSync(workerPath)) {
+        if (!fs.existsSync(sourceWorkerPath)) {
+          throw new Error(`Ledgerly offline worker source was not found: ${sourceWorkerPath}`);
+        }
+        fs.mkdirSync(outputDirectory, { recursive: true });
+        fs.copyFileSync(sourceWorkerPath, workerPath);
+      }
 
       const eligibleExtensions = new Set([".html", ".js", ".css", ".woff", ".woff2", ".ttf", ".otf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".webmanifest", ".json"]);
       const localAssets: string[] = [];
