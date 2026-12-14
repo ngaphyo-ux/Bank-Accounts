@@ -17,7 +17,6 @@ import {
   LayoutDashboard,
   ListFilter,
   Plus,
-  Printer,
   RefreshCw,
   ShieldCheck,
   Tag,
@@ -48,6 +47,7 @@ import {
 } from "@/lib/deviceStore";
 import { parseFinanceBackup, serializeFinanceBackup } from "@/lib/financeBackup";
 import { createActivityCsv, EMPTY_ACTIVITY_FILTERS, filterActivityEntries, type ActivityFilters } from "@/lib/activityStatement";
+import { createStatementPdf } from "@/lib/statementPdf";
 import { formattedAmountCursor, formatGroupedAmount, normalizeAmountInput } from "@/lib/amountInput";
 import { toast } from "sonner";
 
@@ -119,6 +119,8 @@ const emptyCategory: CategoryDraft = {
   type: "both",
   color: "#F4B942",
 };
+
+const CURRENCY_CODE = "MMK";
 
 function formatAmount(value: number | string) {
   const amount = Number(value || 0);
@@ -201,6 +203,7 @@ export default function Home() {
   const [activityFilters, setActivityFilters] = useState<ActivityFilters>({ ...EMPTY_ACTIVITY_FILTERS });
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [isBackupBusy, setIsBackupBusy] = useState(false);
+  const [isPdfBusy, setIsPdfBusy] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -282,24 +285,57 @@ export default function Home() {
     toast.success(`CSV downloaded with ${filteredEntries.length} record${filteredEntries.length === 1 ? "" : "s"}.`);
   };
 
-  const printActivityStatement = () => {
+  const downloadActivityPdf = async () => {
     if (invalidActivityDateRange) return toast.error("Choose a From date that is on or before the To date.");
-    const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
-    const { totalIn, totalOut, net: netMovement } = filteredTotals;
-    const rows = filteredEntries.map(entry => `<tr><td>${escapeHtml(formatDate(entry.entryDate))}</td><td>${escapeHtml(entry.description)}</td><td>${escapeHtml(entry.accountName || "Unassigned account")}</td><td>${escapeHtml(entry.categoryName || "Uncategorized")}</td><td>${entry.entryType === "statement" ? "Bank statement" : "Cash movement"}</td><td class="${entry.flow}">${entry.flow === "in" ? "Cash in" : "Cash out"}</td><td class="amount ${entry.flow}">${entry.flow === "in" ? "+" : "−"} ¤ ${escapeHtml(formatAmount(entry.amount))}</td><td>${escapeHtml(entry.remarks || "")}</td></tr>`).join("");
-    const accountLabel = activityFilters.accountId ? accounts.find(account => String(account.id) === activityFilters.accountId)?.name || "Selected account" : "All accounts";
-    const categoryLabel = activityFilters.categoryId === "uncategorized" ? "Uncategorized" : activityFilters.categoryId ? categories.find(category => String(category.id) === activityFilters.categoryId)?.name || "Selected category" : "All categories";
-    const directionLabel = activityFilters.direction === "in" ? "Cash in" : activityFilters.direction === "out" ? "Cash out" : "Cash in & out";
-    const dateLabel = `${activityFilters.fromDate ? formatDate(activityFilters.fromDate) : "Any date"} – ${activityFilters.toDate ? formatDate(activityFilters.toDate) : "Any date"}`;
-    const filterSummary = `Account: ${accountLabel} · Category: ${categoryLabel} · Type: ${directionLabel} · Dates: ${dateLabel}`;
-    const appUrl = window.location.href;
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) { toast.error("Allow pop-ups to print or save this statement as PDF."); return; }
-    printWindow.document.write(`<!doctype html><html><head><title>Ledgerly Personal Statement</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{font:12px Arial,sans-serif;color:#20302b;padding:28px;max-width:1100px;margin:auto}h1{font-size:24px;margin:0 0 6px;color:#174c3d}.disclaimer{color:#53645e;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px}.muted{color:#65736e;margin-bottom:18px}.filters{padding:12px 14px;margin-bottom:18px;border:1px solid #dce5e0;border-radius:8px;background:#f5f8f4}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0 0 20px}.summary div{padding:13px;border:1px solid #dce5e0;border-radius:8px;background:#f8faf7}.summary span{display:block;color:#65736e;font-size:10px}.summary strong{display:block;margin-top:6px;color:#174c3d;font-size:15px}.summary .negative{color:#a63c4b}table{width:100%;border-collapse:collapse;font-size:10px}th,td{padding:9px 7px;border-bottom:1px solid #e2e8e0;text-align:left;vertical-align:top}th{background:#f3f6f2;color:#43554e}.amount{text-align:right;white-space:nowrap;font-weight:bold}.in{color:#14734f}.out{color:#a63c4b}.footer{margin-top:18px;color:#697871;font-size:10px}.toolbar{position:sticky;top:0;z-index:5;display:flex;justify-content:flex-end;gap:10px;padding:12px 0;margin:0 0 18px;background:#fff}.toolbar a,.toolbar button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 16px;border:1px solid #d4ded8;border-radius:9px;background:#f6f8f6;color:#174c3d;font:600 12px Arial,sans-serif;text-decoration:none;cursor:pointer}.toolbar .primary{background:#174c3d;border-color:#174c3d;color:#fff}@media print{.toolbar{display:none}body{padding:0;max-width:none}@page{size:landscape;margin:12mm}tr{break-inside:avoid}thead{display:table-header-group}}@media(max-width:700px){body{padding:18px}.summary{grid-template-columns:repeat(2,1fr)}table{font-size:8px}th,td{padding:6px 4px}}</style></head><body><nav class="toolbar"><a href="${escapeHtml(appUrl)}">← Back to App</a><button type="button" onclick="window.close();setTimeout(function(){if(!window.closed)location.href=${JSON.stringify(appUrl)}},250)">Close</button><button class="primary" type="button" onclick="window.print()">Print / Save PDF</button></nav><div class="disclaimer">Personal ledger · Not an official bank-issued statement</div><h1>Ledgerly statement</h1><div class="muted">Generated ${escapeHtml(new Date().toLocaleString())} · ${filteredEntries.length} record${filteredEntries.length === 1 ? "" : "s"}</div><div class="filters">${escapeHtml(filterSummary)}</div><div class="summary"><div><span>Records</span><strong>${filteredEntries.length}</strong></div><div><span>Cash in</span><strong>¤ ${escapeHtml(formatAmount(totalIn))}</strong></div><div><span>Cash out</span><strong>¤ ${escapeHtml(formatAmount(totalOut))}</strong></div><div><span>Net movement</span><strong class="${netMovement < 0 ? "negative" : ""}">${netMovement < 0 ? "−" : ""}¤ ${escapeHtml(formatAmount(Math.abs(netMovement)))}</strong></div></div><table><thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Category</th><th>Record type</th><th>Direction</th><th>Amount</th><th>Remarks</th></tr></thead><tbody>${rows || "<tr><td colspan='8'>No records match these filters.</td></tr>"}</tbody></table><div class="footer">Personal records are stored only in this browser on this device.</div></body></html>`);
-    printWindow.document.close();
-    printWindow.focus();
-    window.setTimeout(() => printWindow.print(), 400);
-    toast.info("Choose Save as PDF in the print dialog to download a PDF copy.");
+    if (isPdfBusy) return;
+    setIsPdfBusy(true);
+    try {
+      const { totalIn, totalOut, net: netMovement } = filteredTotals;
+      const accountLabel = activityFilters.accountId ? accounts.find(account => String(account.id) === activityFilters.accountId)?.name || "Selected account" : "All accounts";
+      const categoryLabel = activityFilters.categoryId === "uncategorized" ? "Uncategorized" : activityFilters.categoryId ? categories.find(category => String(category.id) === activityFilters.categoryId)?.name || "Selected category" : "All categories";
+      const directionLabel = activityFilters.direction === "in" ? "Cash in" : activityFilters.direction === "out" ? "Cash out" : "Cash in & out";
+      const dateLabel = `${activityFilters.fromDate ? formatDate(activityFilters.fromDate) : "Any date"} – ${activityFilters.toDate ? formatDate(activityFilters.toDate) : "Any date"}`;
+      const recordCount = filteredEntries.length;
+      const blob = await createStatementPdf({
+        title: "Ledgerly statement",
+        disclaimer: "Personal ledger · Not an official bank-issued statement",
+        generatedAt: `Generated ${new Date().toLocaleString()} · ${recordCount} record${recordCount === 1 ? "" : "s"}`,
+        filterSummary: `Account: ${accountLabel} · Category: ${categoryLabel} · Type: ${directionLabel} · Dates: ${dateLabel}`,
+        summary: {
+          records: String(recordCount),
+          cashIn: `${CURRENCY_CODE} ${formatAmount(totalIn)}`,
+          cashOut: `${CURRENCY_CODE} ${formatAmount(totalOut)}`,
+          net: `${netMovement < 0 ? "−" : ""}${CURRENCY_CODE} ${formatAmount(Math.abs(netMovement))}`,
+          netNegative: netMovement < 0,
+        },
+        rows: filteredEntries.map(entry => ({
+          date: formatDate(entry.entryDate),
+          description: String(entry.description ?? ""),
+          account: entry.accountName || "Unassigned account",
+          category: entry.categoryName || "Uncategorized",
+          recordType: entry.entryType === "statement" ? "Bank statement" : "Cash movement",
+          direction: entry.flow === "in" ? "Cash in" : "Cash out",
+          flow: entry.flow,
+          amount: `${entry.flow === "in" ? "+" : "−"} ${CURRENCY_CODE} ${formatAmount(entry.amount)}`,
+          remarks: entry.remarks || "",
+        })),
+        footerNote: "Personal records are stored only in this browser on this device.",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ledgerly-statement-${new Date().toISOString().slice(0, 10)}.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`PDF downloaded with ${recordCount} record${recordCount === 1 ? "" : "s"}.`);
+    } catch (error) {
+      console.error("[Statement] PDF export failed", error);
+      toast.error("Could not create the PDF. Please try again.");
+    } finally {
+      setIsPdfBusy(false);
+    }
   };
 
   const exportFinanceBackup = async () => {
@@ -490,7 +526,7 @@ export default function Home() {
               <button type="button" className={entryDraft.flow === "out" ? "out selected" : "out"} onClick={() => setEntryDraft(prev => ({ ...prev, flow: "out", categoryId: "" }))}><ArrowUpRight size={16} /> Cash out</button>
             </div>
             <div className="form-grid two">
-              <div><FieldLabel>Amount</FieldLabel><div className="amount-input"><span>¤</span><input required aria-label="Cash amount" inputMode="decimal" type="text" placeholder="0.00" value={formatGroupedAmount(entryDraft.amount)} onChange={event => handleGroupedAmountChange(event, value => setEntryDraft(prev => ({ ...prev, amount: value })))} /></div></div>
+              <div><FieldLabel>Amount</FieldLabel><div className="amount-input"><span>MMK</span><input required aria-label="Cash amount" inputMode="decimal" type="text" placeholder="0.00" value={formatGroupedAmount(entryDraft.amount)} onChange={event => handleGroupedAmountChange(event, value => setEntryDraft(prev => ({ ...prev, amount: value })))} /></div></div>
               <div><FieldLabel>Date</FieldLabel><input required className="field-input" type="date" value={entryDraft.entryDate} onChange={event => setEntryDraft(prev => ({ ...prev, entryDate: event.target.value }))} /></div>
             </div>
             <div className="form-grid two">
@@ -550,19 +586,19 @@ export default function Home() {
               <Card className="overview-balance-card">
                 <CardContent>
                   <div className="overview-balance-top"><div><span className="overview-kicker">TOTAL BALANCE</span><p className="overview-balance-caption">Your money recorded on this device</p></div><span className="overview-balance-icon"><CircleDollarSign size={22} /></span></div>
-                  <div className="overview-balance-value">¤ {formatAmount(totals.accountBalances.reduce((sum, account) => sum + account.balance, 0))}</div>
+                  <div className="overview-balance-value">MMK {formatAmount(totals.accountBalances.reduce((sum, account) => sum + account.balance, 0))}</div>
                   <div className="overview-balance-foot">{accounts.length} account{accounts.length === 1 ? "" : "s"} included in your total</div>
                 </CardContent>
               </Card>
               <div className="overview-flow-grid">
-                <Card className="overview-flow-card income-card"><CardContent><div className="overview-flow-heading"><span className="overview-flow-icon"><ArrowDownLeft size={18} /></span><span>INCOME</span></div><div className="overview-flow-value">¤ {formatAmount(totals.totalIn)}</div><p>Recorded money in</p></CardContent></Card>
-                <Card className="overview-flow-card expense-card"><CardContent><div className="overview-flow-heading"><span className="overview-flow-icon"><ArrowUpRight size={18} /></span><span>EXPENSES</span></div><div className="overview-flow-value">¤ {formatAmount(totals.totalOut)}</div><p>Recorded money out</p></CardContent></Card>
+                <Card className="overview-flow-card income-card"><CardContent><div className="overview-flow-heading"><span className="overview-flow-icon"><ArrowDownLeft size={18} /></span><span>INCOME</span></div><div className="overview-flow-value">MMK {formatAmount(totals.totalIn)}</div><p>Recorded money in</p></CardContent></Card>
+                <Card className="overview-flow-card expense-card"><CardContent><div className="overview-flow-heading"><span className="overview-flow-icon"><ArrowUpRight size={18} /></span><span>EXPENSES</span></div><div className="overview-flow-value">MMK {formatAmount(totals.totalOut)}</div><p>Recorded money out</p></CardContent></Card>
               </div>
             </section>
 
             <Card className="panel-card overview-accounts-card">
               <CardHeader className="panel-heading"><div><div className="eyebrow">YOUR MONEY, ACCOUNT BY ACCOUNT</div><CardTitle>Individual account balances</CardTitle></div><button className="text-action" onClick={() => setActiveView("accounts")}>Manage accounts <ChevronRight size={14} /></button></CardHeader>
-              <CardContent className="flush-content">{accounts.length === 0 ? <EmptyState title="No accounts yet" description="Add your first bank or cash account to see its balance here." action={<Button size="sm" onClick={() => setActiveView("accounts")}><Plus size={14} /> Add account</Button>} /> : <div className="overview-account-grid">{totals.accountBalances.map(account => <div className="overview-account-item" key={account.id}><span className="overview-account-icon"><Landmark size={18} /></span><span className="overview-account-details"><strong>{account.name}</strong><small>{account.institution}{account.lastFour ? ` ··${account.lastFour}` : ""}</small></span><strong className="overview-account-amount">¤ {formatAmount(account.balance)}</strong></div>)}</div>}</CardContent>
+              <CardContent className="flush-content">{accounts.length === 0 ? <EmptyState title="No accounts yet" description="Add your first bank or cash account to see its balance here." action={<Button size="sm" onClick={() => setActiveView("accounts")}><Plus size={14} /> Add account</Button>} /> : <div className="overview-account-grid">{totals.accountBalances.map(account => <div className="overview-account-item" key={account.id}><span className="overview-account-icon"><Landmark size={18} /></span><span className="overview-account-details"><strong>{account.name}</strong><small>{account.institution}{account.lastFour ? ` ··${account.lastFour}` : ""}</small></span><strong className="overview-account-amount">MMK {formatAmount(account.balance)}</strong></div>)}</div>}</CardContent>
             </Card>
 
             <section className="dashboard-grid overview-lower-grid">
@@ -592,11 +628,11 @@ export default function Home() {
                 <CardContent className="statement-content">
                   <div className="statement-export-actions">
                     <Button variant="outline" onClick={exportActivityCsv} disabled={invalidActivityDateRange}><FileSpreadsheet size={17} /> Export CSV</Button>
-                    <Button variant="outline" onClick={printActivityStatement} disabled={invalidActivityDateRange}><Printer size={17} /> Print / Save PDF</Button>
+                    <Button variant="outline" onClick={() => void downloadActivityPdf()} disabled={invalidActivityDateRange || isPdfBusy}><FileDown size={17} /> {isPdfBusy ? "Creating PDF…" : "Download PDF"}</Button>
                   </div>
                   <div className="statement-summary">
                     <span>{filteredEntries.length} record{filteredEntries.length === 1 ? "" : "s"}</span>
-                    <span>Net movement <strong className={filteredTotals.net < 0 ? "negative" : ""}>{filteredTotals.net < 0 ? "−" : ""}¤ {formatAmount(Math.abs(filteredTotals.net))}</strong></span>
+                    <span>Net movement <strong className={filteredTotals.net < 0 ? "negative" : ""}>{filteredTotals.net < 0 ? "−" : ""}MMK {formatAmount(Math.abs(filteredTotals.net))}</strong></span>
                   </div>
                 </CardContent>
               </Card>
@@ -635,7 +671,7 @@ export default function Home() {
             </>
           )}
 
-          {activeView === "accounts" && <section className="content-grid"><div className="content-main"><Card className="panel-card"><CardHeader className="panel-heading"><div><div className="eyebrow">LOCAL ACCOUNTS</div><CardTitle>Every bank in one view</CardTitle></div><div className="entry-count">{accounts.length} ACCOUNT{accounts.length === 1 ? "" : "S"}</div></CardHeader><CardContent className="flush-content">{accounts.length === 0 ? <EmptyState title="Start with an account" description="Add your current or savings account so every future record has a home." /> : <div className="account-cards">{totals.accountBalances.map(account => <div className="account-card" key={account.id}><div className="account-card-top"><span className="account-icon large"><Landmark size={19} /></span><div className="account-card-actions"><button className="icon-button" aria-label={`Edit ${account.name}`} onClick={() => setAccountDraft({ id: account.id, name: account.name, institution: account.institution, lastFour: account.lastFour || "", openingBalance: String(account.openingBalance) })}><Edit3 size={15} /></button><button className="icon-button delete-action" aria-label={`Delete ${account.name}`} onClick={() => void deleteAccountRecord(account)}><Trash2 size={15} /></button></div></div><div className="account-card-name">{account.name}</div><div className="account-card-institution">{account.institution}{account.lastFour ? ` ··${account.lastFour}` : ""}</div><div className="account-card-balance">¤ {formatAmount(account.balance)}</div><div className="account-card-foot"><span>Opening balance</span><span>¤ {formatAmount(account.openingBalance)}</span></div></div>)}</div>}</CardContent></Card></div><div className="content-side"><AccountForm draft={accountDraft} setDraft={setAccountDraft} onSubmit={handleAccountSubmit} onCancel={resetAccount} saving={createAccount.isPending || updateAccount.isPending} /></div></section>}
+          {activeView === "accounts" && <section className="content-grid"><div className="content-main"><Card className="panel-card"><CardHeader className="panel-heading"><div><div className="eyebrow">LOCAL ACCOUNTS</div><CardTitle>Every bank in one view</CardTitle></div><div className="entry-count">{accounts.length} ACCOUNT{accounts.length === 1 ? "" : "S"}</div></CardHeader><CardContent className="flush-content">{accounts.length === 0 ? <EmptyState title="Start with an account" description="Add your current or savings account so every future record has a home." /> : <div className="account-cards">{totals.accountBalances.map(account => <div className="account-card" key={account.id}><div className="account-card-top"><span className="account-icon large"><Landmark size={19} /></span><div className="account-card-actions"><button className="icon-button" aria-label={`Edit ${account.name}`} onClick={() => setAccountDraft({ id: account.id, name: account.name, institution: account.institution, lastFour: account.lastFour || "", openingBalance: String(account.openingBalance) })}><Edit3 size={15} /></button><button className="icon-button delete-action" aria-label={`Delete ${account.name}`} onClick={() => void deleteAccountRecord(account)}><Trash2 size={15} /></button></div></div><div className="account-card-name">{account.name}</div><div className="account-card-institution">{account.institution}{account.lastFour ? ` ··${account.lastFour}` : ""}</div><div className="account-card-balance">MMK {formatAmount(account.balance)}</div><div className="account-card-foot"><span>Opening balance</span><span>MMK {formatAmount(account.openingBalance)}</span></div></div>)}</div>}</CardContent></Card></div><div className="content-side"><AccountForm draft={accountDraft} setDraft={setAccountDraft} onSubmit={handleAccountSubmit} onCancel={resetAccount} saving={createAccount.isPending || updateAccount.isPending} /></div></section>}
 
           {activeView === "categories" && <section className="content-grid"><div className="content-main"><Card className="panel-card"><CardHeader className="panel-heading"><div><div className="eyebrow">YOUR VOCABULARY</div><CardTitle>Categories</CardTitle></div><div className="entry-count">{categories.length} TAG{categories.length === 1 ? "" : "S"}</div></CardHeader><CardContent className="flush-content"><div className="category-list">{categories.map(category => <div className="category-row" key={category.id}><span className="category-dot" style={{ background: category.color }} /><span className="category-name">{category.name}</span><span className={`category-type ${category.type}`}>{category.type === "both" ? "IN + OUT" : category.type.toUpperCase()}</span><button className="icon-button" onClick={() => setCategoryDraft({ id: category.id, name: category.name, type: category.type, color: category.color })} aria-label={`Edit ${category.name}`}><Edit3 size={15} /></button><button className="icon-button delete-action" onClick={() => void deleteCategoryRecord(category)} aria-label={`Delete ${category.name}`}><Trash2 size={15} /></button></div>)}</div></CardContent></Card></div><div className="content-side"><CategoryForm draft={categoryDraft} setDraft={setCategoryDraft} onSubmit={handleCategorySubmit} onCancel={resetCategory} saving={createCategory.isPending || updateCategory.isPending} /></div></section>}
         </div>
@@ -646,7 +682,7 @@ export default function Home() {
 }
 
 function EntryRow({ entry, onEdit, onDelete }: { entry: { id: number; accountName: string | null; categoryName: string | null; categoryColor: string | null; entryType: EntryType; flow: EntryFlow; amount: string; entryDate: string; description: string; remarks: string | null }; onEdit: () => void; onDelete: () => void }) {
-  return <div className="entry-row"><span className={`entry-icon ${entry.flow}`}><>{entry.flow === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}</></span><span className="entry-info"><strong>{entry.description}</strong><small>{entry.accountName || "Unassigned account"} · {entry.categoryName || "Uncategorized"} · {entry.entryType === "statement" ? "Statement" : "Cash"}</small></span><span className="entry-date">{formatDate(entry.entryDate)}</span><strong className={`entry-amount ${entry.flow}`}>{entry.flow === "in" ? "+" : "−"}¤ {formatAmount(entry.amount)}</strong><span className="entry-row-actions"><button className="icon-button edit-entry" onClick={onEdit} aria-label={`Edit ${entry.description}`}><Edit3 size={14} /></button><button className="icon-button delete-action" onClick={onDelete} aria-label={`Delete ${entry.description}`}><Trash2 size={14} /></button></span></div>;
+  return <div className="entry-row"><span className={`entry-icon ${entry.flow}`}><>{entry.flow === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}</></span><span className="entry-info"><strong>{entry.description}</strong><small>{entry.accountName || "Unassigned account"} · {entry.categoryName || "Uncategorized"} · {entry.entryType === "statement" ? "Statement" : "Cash"}</small></span><span className="entry-date">{formatDate(entry.entryDate)}</span><strong className={`entry-amount ${entry.flow}`}>{entry.flow === "in" ? "+" : "−"}MMK {formatAmount(entry.amount)}</strong><span className="entry-row-actions"><button className="icon-button edit-entry" onClick={onEdit} aria-label={`Edit ${entry.description}`}><Edit3 size={14} /></button><button className="icon-button delete-action" onClick={onDelete} aria-label={`Delete ${entry.description}`}><Trash2 size={14} /></button></span></div>;
 }
 
 function AccountForm({ draft, setDraft, onSubmit, onCancel, saving }: { draft: AccountDraft; setDraft: (value: AccountDraft) => void; onSubmit: (event: FormEvent) => void; onCancel: () => void; saving: boolean }) {
