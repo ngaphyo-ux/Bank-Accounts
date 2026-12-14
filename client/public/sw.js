@@ -1,13 +1,8 @@
-const CACHE_NAME = "ledgerly-shell-github-pages-v1";
-const BASE_PATH = new URL("./", self.registration.scope).pathname;
-const APP_SHELL = [
-  BASE_PATH,
-  `${BASE_PATH}manifest.webmanifest`,
-  `${BASE_PATH}icon-192.png`,
-  `${BASE_PATH}icon-512.png`,
-  `${BASE_PATH}apple-touch-icon.png`,
-  /*__LEDGERLY_PRECACHE_ASSETS__*/
-];
+const CACHE_NAME = "ledgerly-shell-v7";
+// Relative URLs resolve against this worker's own location, so the app works at the site root
+// and also under a project path such as /Bank-Accounts/ on GitHub Pages.
+const APP_SHELL = Array.from(new Set(["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", /*__LEDGERLY_PRECACHE_ASSETS__*/]));
+const API_PREFIX = new URL("api/", self.registration.scope).pathname;
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
@@ -24,7 +19,7 @@ self.addEventListener("activate", event => {
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith(`${BASE_PATH}api/`)) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith(API_PREFIX)) return;
 
   event.respondWith(
     fetch(event.request).then(response => {
@@ -36,7 +31,7 @@ self.addEventListener("fetch", event => {
       const cached = await caches.match(event.request);
       if (cached) return cached;
       if (event.request.mode === "navigate") {
-        const appShell = await caches.match(BASE_PATH);
+        const appShell = await caches.match("./");
         if (appShell) return appShell;
       }
       return Response.error();
