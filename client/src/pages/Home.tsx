@@ -6,7 +6,6 @@ import {
   Banknote,
   Check,
   ChevronRight,
-  CircleDollarSign,
   CloudOff,
   Download,
   FileDown,
@@ -585,7 +584,7 @@ export default function Home() {
             <section className="overview-balance-section">
               <Card className="overview-balance-card">
                 <CardContent>
-                  <div className="overview-balance-top"><div><span className="overview-kicker">TOTAL BALANCE</span><p className="overview-balance-caption">Your money recorded on this device</p></div><span className="overview-balance-icon"><CircleDollarSign size={22} /></span></div>
+                  <div className="overview-balance-top"><div><span className="overview-kicker">TOTAL BALANCE</span><p className="overview-balance-caption">Your money recorded on this device</p></div><span className="overview-balance-icon"><span className="overview-balance-currency">MMK</span></span></div>
                   <div className="overview-balance-value">MMK {formatAmount(totals.accountBalances.reduce((sum, account) => sum + account.balance, 0))}</div>
                   <div className="overview-balance-foot">{accounts.length} account{accounts.length === 1 ? "" : "s"} included in your total</div>
                 </CardContent>
