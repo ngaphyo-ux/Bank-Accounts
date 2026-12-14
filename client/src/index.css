@@ -240,3 +240,11 @@ button:active { transform: translateY(1px); }
   .account-card-balance { font-size: 24px; }
   .panel-heading, .composer-header { padding: 18px; }
 }
+
+/* Larger, white detail text: activity rows (bank · category · type) and overview account lines (bank + last 4 digits) */
+.entry-info strong { font-size: 14px; }
+.entry-info small { color: #fff; font-size: 13px; }
+.overview-account-details small { color: #fff; font-size: 13px; }
+
+/* Total balance badge shows the currency code instead of a dollar icon */
+.overview-balance-currency { font-size: 11px; font-weight: 800; letter-spacing: .03em; line-height: 1; }
