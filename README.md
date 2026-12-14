@@ -12,3 +12,7 @@ The app does not connect to banks or import/upload statements. Activity includes
 - `pnpm test` — run the project test suite.
 
 The managed project also has Server and Database capabilities enabled from initial setup, but this app does not use them to store or transmit finance records. Static publication serves the built frontend.
+
+## Deploying to GitHub Pages
+
+The workflow in `.github/workflows/deploy.yml` builds with `pnpm run build:static` and publishes `dist/public`. In the repository, Settings → Pages → Source must be set to "GitHub Actions". The workflow sets `GITHUB_PAGES=true`, which makes Vite use `/<repository-name>/` as its base path (for example `/Bank-Accounts/`); local development still uses `/`. The router, manifest, service worker and icons all follow that base path.

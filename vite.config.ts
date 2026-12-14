@@ -12,7 +12,13 @@ import { publicPlatformScript } from "./server/_core/publicConfig";
 // =============================================================================
 
 const PROJECT_ROOT = import.meta.dirname;
-const DEPLOY_BASE = process.env.GITHUB_PAGES === "true" ? "/Bank-Accounts/" : "/";
+
+// GitHub Pages serves project sites from /<repository-name>/. The deploy workflow sets
+// GITHUB_PAGES=true (and GitHub provides GITHUB_REPOSITORY), so the build is rebased there.
+// Local development and other hosts keep the root base path "/".
+const BASE_PATH = process.env.GITHUB_PAGES
+  ? `/${process.env.GITHUB_REPOSITORY?.split("/")[1] ?? "Bank-Accounts"}/`
+  : "/";
 const LOG_DIR = path.join(PROJECT_ROOT, ".manus-logs");
 const MAX_LOG_SIZE_BYTES = 1 * 1024 * 1024; // 1MB per log file
 const TRIM_TARGET_BYTES = Math.floor(MAX_LOG_SIZE_BYTES * 0.6); // Trim to 60% to avoid constant re-trimming
@@ -171,28 +177,16 @@ function vitePluginPublicPlatformConfig(): Plugin {
 
 function vitePluginOfflinePrecache(): Plugin {
   let outputDirectory = "";
-  let publicBase = "/";
   return {
     name: "ledgerly-offline-precache",
     apply: "build",
     configResolved(config) {
       outputDirectory = path.resolve(config.root, config.build.outDir);
-      publicBase = config.base;
     },
     closeBundle() {
       const workerPath = path.join(outputDirectory, "sw.js");
-      const sourceWorkerPath = path.resolve(PROJECT_ROOT, "client", "public", "sw.js");
       const marker = "/*__LEDGERLY_PRECACHE_ASSETS__*/";
-
-      // Vite normally copies publicDir assets, but ensure the service worker is
-      // present before injecting the precache list (including in CI builds).
-      if (!fs.existsSync(workerPath)) {
-        if (!fs.existsSync(sourceWorkerPath)) {
-          throw new Error(`Ledgerly offline worker source was not found: ${sourceWorkerPath}`);
-        }
-        fs.mkdirSync(outputDirectory, { recursive: true });
-        fs.copyFileSync(sourceWorkerPath, workerPath);
-      }
+      if (!fs.existsSync(workerPath)) throw new Error("Ledgerly offline worker was not copied into the static build.");
 
       const eligibleExtensions = new Set([".html", ".js", ".css", ".woff", ".woff2", ".ttf", ".otf", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".ico", ".webmanifest", ".json"]);
       const localAssets: string[] = [];
@@ -204,16 +198,22 @@ function vitePluginOfflinePrecache(): Plugin {
             continue;
           }
           const relativePath = path.relative(outputDirectory, absolutePath).split(path.sep).join("/");
-          if (relativePath === "sw.js" || relativePath.startsWith("api/") || relativePath.startsWith("__manus/")) continue;
-          if (eligibleExtensions.has(path.extname(relativePath).toLowerCase())) localAssets.push(`${publicBase}${relativePath}`);
+          if (relativePath === "sw.js" || relativePath === "404.html" || relativePath.startsWith("api/") || relativePath.startsWith("__manus/")) continue;
+          // Paths stay relative so the worker resolves them against its own folder (works under /<repo>/ too).
+          if (eligibleExtensions.has(path.extname(relativePath).toLowerCase())) localAssets.push(relativePath);
         }
       };
       visit(outputDirectory);
 
       const worker = fs.readFileSync(workerPath, "utf8");
       if (!worker.includes(marker)) throw new Error("Ledgerly offline worker precache marker is missing.");
-      const assets = [publicBase, ...new Set(localAssets)].sort((a, b) => a.localeCompare(b));
+      const assets = ["./", ...new Set(localAssets)].sort((a, b) => a.localeCompare(b));
       fs.writeFileSync(workerPath, worker.replace(marker, assets.map(asset => JSON.stringify(asset)).join(", ")));
+
+      // GitHub Pages answers unknown paths with 404.html. Serving the app shell there keeps the
+      // in-app "not found" page working instead of showing GitHub's generic 404 page.
+      const indexPath = path.join(outputDirectory, "index.html");
+      if (process.env.GITHUB_PAGES && fs.existsSync(indexPath)) fs.copyFileSync(indexPath, path.join(outputDirectory, "404.html"));
     },
   };
 }
@@ -221,7 +221,7 @@ function vitePluginOfflinePrecache(): Plugin {
 const plugins = [vitePluginPublicPlatformConfig(), vitePluginOfflinePrecache(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
 
 export default defineConfig({
-  base: DEPLOY_BASE,
+  base: BASE_PATH,
   plugins,
   resolve: {
     alias: {
