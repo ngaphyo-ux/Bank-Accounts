@@ -47,6 +47,7 @@ import {
 import { parseFinanceBackup, serializeFinanceBackup } from "@/lib/financeBackup";
 import { createActivityCsv, EMPTY_ACTIVITY_FILTERS, filterActivityEntries, type ActivityFilters } from "@/lib/activityStatement";
 import { createStatementPdf } from "@/lib/statementPdf";
+import { fingerprintRecords, readBackupMark, saveBackupFile, writeBackupMark, type BackupMark } from "@/lib/backupStatus";
 import { formattedAmountCursor, formatGroupedAmount, normalizeAmountInput } from "@/lib/amountInput";
 import { toast } from "sonner";
 
@@ -203,6 +204,21 @@ export default function Home() {
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [isBackupBusy, setIsBackupBusy] = useState(false);
   const [isPdfBusy, setIsPdfBusy] = useState(false);
+  const [backupMark, setBackupMark] = useState<BackupMark | null>(() => readBackupMark());
+  const [liveRecords, setLiveRecords] = useState<{ fingerprint: string; hasRecords: boolean } | null>(null);
+  useEffect(() => {
+    if (!overview) return;
+    let cancelled = false;
+    void loadFinanceRecords()
+      .then(records => {
+        if (cancelled) return;
+        setLiveRecords({ fingerprint: fingerprintRecords(records), hasRecords: records.accounts.length + records.entries.length > 0 });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [overview]);
+  const needsBackup = Boolean(liveRecords?.hasRecords && backupMark?.fingerprint !== liveRecords.fingerprint);
+  const isBackedUp = Boolean(liveRecords?.hasRecords && backupMark && backupMark.fingerprint === liveRecords.fingerprint);
   const backupFileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -341,18 +357,15 @@ export default function Home() {
     setIsBackupBusy(true);
     try {
       const records = await loadFinanceRecords();
-      const blob = new Blob([serializeFinanceBackup(records)], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `ledgerly-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast.success("Backup exported. Keep the JSON file somewhere safe.");
+      const fileName = `ledgerly-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const result = await saveBackupFile(serializeFinanceBackup(records), fileName);
+      if (result === "cancelled") return;
+      const mark = { at: new Date().toISOString(), fingerprint: fingerprintRecords(records) };
+      writeBackupMark(mark);
+      setBackupMark(mark);
+      toast.success(result === "shared" ? "Backup saved. Keep the file in Files or iCloud Drive." : "Backup downloaded. Keep the JSON file somewhere safe.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not export the local backup.");
+      toast.error(error instanceof Error ? error.message : "Could not save the local backup.");
     } finally {
       setIsBackupBusy(false);
     }
@@ -580,6 +593,9 @@ export default function Home() {
 
           {loadError && !overview && <div className="error-strip">This browser could not open local storage. Check browser storage settings, then reload. <button onClick={() => { void refresh().catch(() => undefined); }}>Try again</button></div>}
 
+          {needsBackup && <div className="backup-banner" role="status"><span>{backupMark ? "You have changes that are not backed up yet." : "No backup yet. Your records exist only on this phone."}</span><Button size="sm" onClick={() => void exportFinanceBackup()} disabled={isBackupBusy}><FileDown size={15} /> Save backup</Button></div>}
+          {isBackedUp && backupMark && <div className="backup-banner ok" role="status"><span>Backed up · {new Date(backupMark.at).toLocaleString()}</span></div>}
+
           {activeView === "overview" && <>
             <section className="overview-balance-section">
               <Card className="overview-balance-card">
@@ -675,7 +691,7 @@ export default function Home() {
           {activeView === "categories" && <section className="content-grid"><div className="content-main"><Card className="panel-card"><CardHeader className="panel-heading"><div><div className="eyebrow">YOUR VOCABULARY</div><CardTitle>Categories</CardTitle></div><div className="entry-count">{categories.length} TAG{categories.length === 1 ? "" : "S"}</div></CardHeader><CardContent className="flush-content"><div className="category-list">{categories.map(category => <div className="category-row" key={category.id}><span className="category-dot" style={{ background: category.color }} /><span className="category-name">{category.name}</span><span className={`category-type ${category.type}`}>{category.type === "both" ? "IN + OUT" : category.type.toUpperCase()}</span><button className="icon-button" onClick={() => setCategoryDraft({ id: category.id, name: category.name, type: category.type, color: category.color })} aria-label={`Edit ${category.name}`}><Edit3 size={15} /></button><button className="icon-button delete-action" onClick={() => void deleteCategoryRecord(category)} aria-label={`Delete ${category.name}`}><Trash2 size={15} /></button></div>)}</div></CardContent></Card></div><div className="content-side"><CategoryForm draft={categoryDraft} setDraft={setCategoryDraft} onSubmit={handleCategorySubmit} onCancel={resetCategory} saving={createCategory.isPending || updateCategory.isPending} /></div></section>}
         </div>
       </main>
-      {backupDialogOpen && <div className="backup-dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !isBackupBusy) setBackupDialogOpen(false); }}><section className="backup-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-dialog-title"><div className="backup-dialog-heading"><span className="backup-dialog-icon"><ShieldCheck size={18} /></span><div><p className="eyebrow">ON-DEVICE DATA</p><h2 id="backup-dialog-title">Backup &amp; restore</h2></div><button type="button" className="icon-button" aria-label="Close backup and restore" disabled={isBackupBusy} onClick={() => setBackupDialogOpen(false)}><X size={17} /></button></div><p className="backup-dialog-copy">Export a portable JSON backup of your accounts, categories, and activity. It is saved by your browser and is never uploaded by Ledgerly.</p><div className="backup-dialog-actions"><Button onClick={() => void exportFinanceBackup()} disabled={isBackupBusy}><FileDown size={16} /> Export backup</Button><Button variant="outline" onClick={() => backupFileInputRef.current?.click()} disabled={isBackupBusy}><Upload size={16} /> Import &amp; restore</Button></div><p className="backup-dialog-warning">Restoring replaces all current local records after a confirmation. Export a backup first if you want to keep them.</p><input ref={backupFileInputRef} className="backup-file-input" type="file" accept=".json,application/json" aria-label="Choose Ledgerly JSON backup" onChange={event => void importFinanceBackup(event)} />{isBackupBusy && <p className="backup-dialog-progress">Working with your local backup…</p>}</section></div>}
+      {backupDialogOpen && <div className="backup-dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !isBackupBusy) setBackupDialogOpen(false); }}><section className="backup-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-dialog-title"><div className="backup-dialog-heading"><span className="backup-dialog-icon"><ShieldCheck size={18} /></span><div><p className="eyebrow">ON-DEVICE DATA</p><h2 id="backup-dialog-title">Backup &amp; restore</h2></div><button type="button" className="icon-button" aria-label="Close backup and restore" disabled={isBackupBusy} onClick={() => setBackupDialogOpen(false)}><X size={17} /></button></div><p className="backup-dialog-copy">Export a portable JSON backup of your accounts, categories, and activity. It is saved by your browser and is never uploaded by Ledgerly.</p><div className="backup-dialog-actions"><Button onClick={() => void exportFinanceBackup()} disabled={isBackupBusy}><FileDown size={16} /> Save backup</Button><Button variant="outline" onClick={() => backupFileInputRef.current?.click()} disabled={isBackupBusy}><Upload size={16} /> Import &amp; restore</Button></div><p className="backup-dialog-warning">Restoring replaces all current local records after a confirmation. Export a backup first if you want to keep them.</p><input ref={backupFileInputRef} className="backup-file-input" type="file" accept=".json,application/json" aria-label="Choose Ledgerly JSON backup" onChange={event => void importFinanceBackup(event)} />{isBackupBusy && <p className="backup-dialog-progress">Working with your local backup…</p>}</section></div>}
     </div>
   );
 }
