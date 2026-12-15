@@ -204,6 +204,9 @@ export default function Home() {
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [isBackupBusy, setIsBackupBusy] = useState(false);
   const [isPdfBusy, setIsPdfBusy] = useState(false);
+  const [isStandalone] = useState(
+    () => typeof window !== "undefined" && (window.matchMedia?.("(display-mode: standalone)").matches === true || (navigator as Navigator & { standalone?: boolean }).standalone === true),
+  );
   const [backupMark, setBackupMark] = useState<BackupMark | null>(() => readBackupMark());
   const [liveRecords, setLiveRecords] = useState<{ fingerprint: string; hasRecords: boolean } | null>(null);
   useEffect(() => {
@@ -577,19 +580,18 @@ export default function Home() {
               {isOnline ? <Check size={13} /> : <CloudOff size={13} />}
               {isOnline ? "SAVED ON THIS DEVICE" : "OFFLINE · LOCAL DATA"}
             </span>
-            <Button variant="outline" size="sm" onClick={() => setBackupDialogOpen(true)} aria-label="Open backup and restore">
-              <FileDown size={15} /> Backup
-            </Button>
-            <Button variant="outline" size="sm" className="install-app-button" onClick={handleInstall}>
-              <Download size={15} /> Install app
-            </Button>
+            {!isStandalone && (
+              <Button variant="outline" size="sm" className="install-app-button" onClick={handleInstall}>
+                <Download size={15} /> Install app
+              </Button>
+            )}
 
           </div>
         </header>
         <div className="mobile-nav">{navItems.map(item => { const Icon = item.icon; return <button key={item.id} className={activeView === item.id ? "active" : ""} onClick={() => setActiveView(item.id)}><Icon size={17} /><span>{item.label}</span></button>; })}</div>
 
         <div className="page-wrap">
-          <section className="page-heading"><div><p className="eyebrow">PERSONAL FINANCE / {new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date()).toUpperCase()}</p><h1>{activeView === "overview" ? "PW9 Bank Accounts Balance" : activeView === "entries" ? "Transactions & statement" : activeView === "accounts" ? "Bank accounts" : "Categories"}</h1><p className="heading-copy">{activeView === "overview" ? "A clean read on where your money stands today." : activeView === "entries" ? "Review the records you entered. This personal ledger is not an official bank-issued statement." : activeView === "accounts" ? "Keep every individual account visible and assignable." : "Make your own language for cash in and cash out."}</p><p className="local-data-note"><ShieldCheck size={13} /> Records stay in this browser only. No cross-device sync; clearing browser site data may erase them.</p></div><div className="heading-actions"><Button variant="outline" size="sm" onClick={() => { void refresh().catch(() => toast.error("Could not reload local records.")); }} disabled={isLoading}><RefreshCw className={isLoading ? "spin" : ""} size={15} /> Reload</Button><Button size="sm" onClick={() => { setActiveView("entries"); resetEntry(); document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth" }); }}><Plus size={15} /> Add record</Button></div></section>
+          <section className="page-heading"><div><p className="eyebrow">PERSONAL FINANCE / {new Intl.DateTimeFormat("en", { month: "short", year: "numeric" }).format(new Date()).toUpperCase()}</p><h1>{activeView === "overview" ? "PW9 Bank Accounts Balance" : activeView === "entries" ? "Transactions & statement" : activeView === "accounts" ? "Bank accounts" : "Categories"}</h1><p className="heading-copy">{activeView === "overview" ? "A clean read on where your money stands today." : activeView === "entries" ? "Review the records you entered. This personal ledger is not an official bank-issued statement." : activeView === "accounts" ? "Keep every individual account visible and assignable." : "Make your own language for cash in and cash out."}</p><p className="local-data-note"><ShieldCheck size={13} /> Records stay in this browser only. No cross-device sync; clearing browser site data may erase them.</p></div><div className="heading-actions"><Button variant="outline" size="sm" onClick={() => setBackupDialogOpen(true)} aria-label="Open backup and restore"><FileDown size={15} /> Backup</Button><Button size="sm" onClick={() => { setActiveView("entries"); resetEntry(); document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth" }); }}><Plus size={15} /> Add record</Button></div></section>
 
           {loadError && !overview && <div className="error-strip">This browser could not open local storage. Check browser storage settings, then reload. <button onClick={() => { void refresh().catch(() => undefined); }}>Try again</button></div>}
 
