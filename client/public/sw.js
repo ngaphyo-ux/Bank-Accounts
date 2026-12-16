@@ -1,4 +1,4 @@
-const CACHE_NAME = "ledgerly-shell-v9";
+const CACHE_NAME = "ledgerly-shell-v10";
 // Relative URLs resolve against this worker's own location, so the app works at the site root
 // and also under a project path such as /Bank-Accounts/ on GitHub Pages.
 const APP_SHELL = Array.from(new Set(["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", /*__LEDGERLY_PRECACHE_ASSETS__*/]));

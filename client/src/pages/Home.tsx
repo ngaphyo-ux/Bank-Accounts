@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useSecurity } from "@/components/LockGate";
+import { PinPromptDialog, SecurityDialog } from "@/components/SecurityDialog";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -15,6 +17,7 @@ import {
   Landmark,
   LayoutDashboard,
   ListFilter,
+  Lock,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -31,9 +34,12 @@ import {
   createEntry as storeCreateEntry,
   deleteAccount as storeDeleteAccount,
   deleteCategory as storeDeleteCategory,
+  decryptBackupText,
   deleteEntry as storeDeleteEntry,
+  isEncryptedBackupText,
   loadFinanceOverview,
   loadFinanceRecords,
+  protectBackupText,
   replaceFinanceRecords,
   requestPersistentStorage,
   updateAccount as storeUpdateAccount,
@@ -43,11 +49,12 @@ import {
   type NewAccount,
   type NewCategory,
   type NewEntry,
+  WrongPinError,
 } from "@/lib/deviceStore";
 import { parseFinanceBackup, serializeFinanceBackup } from "@/lib/financeBackup";
 import { createActivityCsv, EMPTY_ACTIVITY_FILTERS, filterActivityEntries, type ActivityFilters } from "@/lib/activityStatement";
 import { createStatementPdf } from "@/lib/statementPdf";
-import { fingerprintRecords, readBackupMark, saveBackupFile, writeBackupMark, type BackupMark } from "@/lib/backupStatus";
+import { clearBackupMark, fingerprintRecords, readBackupMark, saveBackupFile, writeBackupMark, type BackupMark } from "@/lib/backupStatus";
 import { formattedAmountCursor, formatGroupedAmount, normalizeAmountInput } from "@/lib/amountInput";
 import { toast } from "sonner";
 
@@ -204,6 +211,12 @@ export default function Home() {
   const [backupDialogOpen, setBackupDialogOpen] = useState(false);
   const [isBackupBusy, setIsBackupBusy] = useState(false);
   const [isPdfBusy, setIsPdfBusy] = useState(false);
+  const security = useSecurity();
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [pendingEncryptedBackup, setPendingEncryptedBackup] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restorePadKey, setRestorePadKey] = useState(0);
+  const [isRestoreBusy, setIsRestoreBusy] = useState(false);
   const [isStandalone] = useState(
     () => typeof window !== "undefined" && (window.matchMedia?.("(display-mode: standalone)").matches === true || (navigator as Navigator & { standalone?: boolean }).standalone === true),
   );
@@ -361,12 +374,18 @@ export default function Home() {
     try {
       const records = await loadFinanceRecords();
       const fileName = `ledgerly-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      const result = await saveBackupFile(serializeFinanceBackup(records), fileName);
+      const backupText = await protectBackupText(serializeFinanceBackup(records));
+      const isEncrypted = isEncryptedBackupText(backupText);
+      const result = await saveBackupFile(backupText, isEncrypted ? fileName.replace(".json", "-encrypted.json") : fileName);
       if (result === "cancelled") return;
       const mark = { at: new Date().toISOString(), fingerprint: fingerprintRecords(records) };
       writeBackupMark(mark);
       setBackupMark(mark);
-      toast.success(result === "shared" ? "Backup saved. Keep the file in Files or iCloud Drive." : "Backup downloaded. Keep the JSON file somewhere safe.");
+      toast.success(
+        isEncrypted
+          ? "Encrypted backup saved. You need your PIN to restore it."
+          : result === "shared" ? "Backup saved. Keep the file in Files or iCloud Drive." : "Backup downloaded. Keep the JSON file somewhere safe.",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the local backup.");
     } finally {
@@ -374,14 +393,10 @@ export default function Home() {
     }
   };
 
-  const importFinanceBackup = async (event: ChangeEvent<HTMLInputElement>) => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
+  const restoreFromText = async (text: string) => {
     setIsBackupBusy(true);
     try {
-      if (file.size > 25 * 1024 * 1024) throw new Error("This backup is larger than the 25 MB import limit.");
-      const records = parseFinanceBackup(await file.text());
+      const records = parseFinanceBackup(text);
       const recordCount = records.accounts.length + records.categories.length + records.entries.length;
       const confirmed = window.confirm(
         `Restore ${records.accounts.length} account(s), ${records.categories.length} categor${records.categories.length === 1 ? "y" : "ies"}, and ${records.entries.length} activity record(s)?\n\nThis replaces every current local account, category, and activity record on this iPhone. Export a backup first if you want to keep the current ledger. Nothing is uploaded.`
@@ -394,8 +409,49 @@ export default function Home() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not restore this backup. Your current data was not replaced.");
     } finally {
-      input.value = "";
       setIsBackupBusy(false);
+    }
+  };
+
+  const importFinanceBackup = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error("This backup is larger than the 25 MB import limit.");
+      const text = await file.text();
+      if (isEncryptedBackupText(text)) {
+        setRestoreError(null);
+        setRestorePadKey(key => key + 1);
+        setPendingEncryptedBackup(text);
+        return;
+      }
+      await restoreFromText(text);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not restore this backup. Your current data was not replaced.");
+    } finally {
+      input.value = "";
+    }
+  };
+
+  const unlockEncryptedBackup = async (pin: string) => {
+    if (!pendingEncryptedBackup) return;
+    setIsRestoreBusy(true);
+    setRestoreError(null);
+    try {
+      const text = await decryptBackupText(pendingEncryptedBackup, pin);
+      setPendingEncryptedBackup(null);
+      await restoreFromText(text);
+    } catch (error) {
+      if (error instanceof WrongPinError) {
+        setRestoreError("Wrong PIN for this backup.");
+        setRestorePadKey(key => key + 1);
+      } else {
+        setPendingEncryptedBackup(null);
+        toast.error(error instanceof Error ? error.message : "Could not open this backup.");
+      }
+    } finally {
+      setIsRestoreBusy(false);
     }
   };
 
@@ -580,6 +636,7 @@ export default function Home() {
               {isOnline ? <Check size={13} /> : <CloudOff size={13} />}
               {isOnline ? "SAVED ON THIS DEVICE" : "OFFLINE · LOCAL DATA"}
             </span>
+            <Button variant="outline" size="sm" onClick={() => setSecurityOpen(true)} aria-label="PIN lock"><Lock size={15} /> {security.enabled ? "PIN lock on" : "PIN lock"}</Button>
             {!isStandalone && (
               <Button variant="outline" size="sm" className="install-app-button" onClick={handleInstall}>
                 <Download size={15} /> Install app
@@ -694,6 +751,25 @@ export default function Home() {
         </div>
       </main>
       {backupDialogOpen && <div className="backup-dialog-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !isBackupBusy) setBackupDialogOpen(false); }}><section className="backup-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-dialog-title"><div className="backup-dialog-heading"><span className="backup-dialog-icon"><ShieldCheck size={18} /></span><div><p className="eyebrow">ON-DEVICE DATA</p><h2 id="backup-dialog-title">Backup &amp; restore</h2></div><button type="button" className="icon-button" aria-label="Close backup and restore" disabled={isBackupBusy} onClick={() => setBackupDialogOpen(false)}><X size={17} /></button></div><p className="backup-dialog-copy">Export a portable JSON backup of your accounts, categories, and activity. It is saved by your browser and is never uploaded by Ledgerly.</p><div className="backup-dialog-actions"><Button onClick={() => void exportFinanceBackup()} disabled={isBackupBusy}><FileDown size={16} /> Save backup</Button><Button variant="outline" onClick={() => backupFileInputRef.current?.click()} disabled={isBackupBusy}><Upload size={16} /> Import &amp; restore</Button></div><p className="backup-dialog-warning">Restoring replaces all current local records after a confirmation. Export a backup first if you want to keep them.</p><input ref={backupFileInputRef} className="backup-file-input" type="file" accept=".json,application/json" aria-label="Choose Ledgerly JSON backup" onChange={event => void importFinanceBackup(event)} />{isBackupBusy && <p className="backup-dialog-progress">Working with your local backup…</p>}</section></div>}
+      <SecurityDialog
+        open={securityOpen}
+        onClose={() => setSecurityOpen(false)}
+        hasRecords={Boolean(liveRecords?.hasRecords)}
+        isBackedUp={isBackedUp}
+        isBackupBusy={isBackupBusy}
+        onSaveBackup={exportFinanceBackup}
+        onSecurityChanged={() => { clearBackupMark(); setBackupMark(null); }}
+      />
+      <PinPromptDialog
+        open={pendingEncryptedBackup !== null}
+        title="Enter the backup's PIN"
+        hint="This backup is encrypted. Enter the PIN it was made with."
+        error={restoreError}
+        busy={isRestoreBusy}
+        resetKey={restorePadKey}
+        onSubmit={pin => void unlockEncryptedBackup(pin)}
+        onCancel={() => setPendingEncryptedBackup(null)}
+      />
     </div>
   );
 }

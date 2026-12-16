@@ -3,6 +3,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route, Router as WouterRouter, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { LockGate } from "./components/LockGate";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 
@@ -35,9 +36,11 @@ function App() {
       >
         <TooltipProvider>
           <Toaster />
-          <WouterRouter base={ROUTER_BASE}>
-            <Router />
-          </WouterRouter>
+          <LockGate>
+            <WouterRouter base={ROUTER_BASE}>
+              <Router />
+            </WouterRouter>
+          </LockGate>
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

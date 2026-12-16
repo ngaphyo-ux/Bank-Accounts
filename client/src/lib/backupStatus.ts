@@ -33,6 +33,14 @@ export function writeBackupMark(mark: BackupMark): void {
   }
 }
 
+export function clearBackupMark(): void {
+  try {
+    localStorage.removeItem(BACKUP_MARK_KEY);
+  } catch {
+    // Nothing to clear if storage is blocked.
+  }
+}
+
 type ShareNavigator = Navigator & { canShare?: (data: ShareData) => boolean };
 
 /**
