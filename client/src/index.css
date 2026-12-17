@@ -296,3 +296,8 @@ button:active { transform: translateY(1px); }
 .forgot-input { width: 100%; max-width: 220px; padding: 12px; color: #fff; font-size: 18px; text-align: center; letter-spacing: .2em; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .05); }
 .forgot-erase { width: 100%; max-width: 260px; padding: 13px; color: #fff; font-size: 15px; font-weight: 600; border: 0; border-radius: 12px; background: #b4414f; }
 .forgot-erase:disabled { opacity: .4; }
+
+/* Backup and PIN lock buttons stacked beside "Add record" */
+.heading-actions { align-items: flex-start; }
+.action-stack { display: grid; flex: 1; gap: 9px; min-width: 0; }
+.heading-actions .action-stack button { flex: none; width: 100%; }
